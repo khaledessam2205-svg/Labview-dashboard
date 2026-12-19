@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LabVIEW Remote Control & Plots</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { font-family: sans-serif; max-width: 920px; margin: 24px auto; padding: 16px; background: #111; color: #f3f4f6; }
+    .panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; background: #1c1f26; padding: 16px; border-radius: 10px; margin-bottom: 20px; }
+    label { display: block; font-size: 14px; margin-bottom: 6px; font-weight: bold; }
+    select, input, button { width: 100%; padding: 10px; font-size: 15px; border-radius: 6px; border: 1px solid #374151; box-sizing: border-box; }
+    button { background: #2563eb; color: #fff; border: none; cursor: pointer; font-weight: bold; }
+    button:hover { background: #1d4ed8; }
+    .charts { display: grid; grid-template-columns: 1fr; gap: 20px; }
+    .card { background: #1c1f26; padding: 16px; border-radius: 10px; }
+    #status { margin-bottom: 16px; font-size: 14px; color: #93c5fd; }
+  </style>
+</head>
+<body>
+  <h2>تحكم LabVIEW وعرض الرسومات</h2>
+  <div id="status">جاري التحميل...</div>
+
+  <div class="panel">
+    <div>
+      <label for="wave_type">نوع الموجة</label>
+      <select id="wave_type">
+        <option value="sine">sine</option>
+        <option value="square">square</option>
+        <option value="triangle">triangle</option>
+      </select>
+    </div>
+    <div>
+      <label for="frequency_hz">التردد (Hz)</label>
+      <input id="frequency_hz" type="number" value="100" min="1" step="1" />
+    </div>
+    <div>
+      <label for="amplitude_v">الأمبليتيود (V)</label>
+      <input id="amplitude_v" type="number" value="10" min="0" step="0.5" />
+    </div>
+    <div style="display:flex; align-items:end;">
+      <button id="sendBtn" type="button">إرسال إلى Firebase</button>
+    </div>
+  </div>
+
+  <div class="charts">
+    <div class="card">
+      <h3>Function Generator (Oscilloscope)</h3>
+      <canvas id="scopeChart" height="110"></canvas>
+    </div>
+    <div class="card">
+      <h3>Spectrum Analyzer</h3>
+      <canvas id="spectrumChart" height="110"></canvas>
+    </div>
+  </div>
+
+  <script>
+    const BASE_URL = "https://labview-oscillator-default-rtdb.firebaseio.com";
+    const CONTROL_URL = `${BASE_URL}/control.json`;
+    const TELEMETRY_URL = `${BASE_URL}/telemetry.json`;
+
+    const scopeChart = new Chart(document.getElementById("scopeChart"), {
+      type: "line",
+      data: { labels: [], datasets: [{ label: "Voltage (V)", data: [], borderColor: "#38bdf8", pointRadius: 0, tension: 0.15 }] },
+      options: { animation: false, scales: { x: { title: { display: true, text: "Time (ms)" } }, y: { title: { display: true, text: "Amplitude (V)" } } } }
+    });
+
+    const spectrumChart = new Chart(document.getElementById("spectrumChart"), {
+      type: "line",
+      data: { labels: [], datasets: [{ label: "Magnitude (dB)", data: [], borderColor: "#34d399", pointRadius: 0, tension: 0.1 }] },
+      options: { animation: false, scales: { x: { title: { display: true, text: "Frequency (Hz)" } }, y: { title: { display: true, text: "dB" } } } }
+    });
+
+    document.getElementById("sendBtn").addEventListener("click", async () => {
+      const status = document.getElementById("status");
+      const payload = {
+        wave_type: document.getElementById("wave_type").value,
+        frequency_hz: Number(document.getElementById("frequency_hz").value),
+        amplitude_v: Number(document.getElementById("amplitude_v").value)
+      };
+
+      try {
+        const res = await fetch(CONTROL_URL, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        status.textContent = res.ok ? "تم إرسال التحكم إلى Firebase." : "فشل الإرسال.";
+      } catch {
+        status.textContent = "تعذر الاتصال بـ Firebase.";
+      }
+    });
+
+    async function pollTelemetry() {
+      const status = document.getElementById("status");
+      try {
+        const res = await fetch(TELEMETRY_URL);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data) {
+          status.textContent = "تأكد إن bridge_simple.py شغال عشان تظهر الرسومات.";
+          return;
+        }
+        if (data.oscilloscope) {
+          scopeChart.data.labels = data.oscilloscope.labels || [];
+          scopeChart.data.datasets[0].data = data.oscilloscope.values || [];
+          scopeChart.update();
+        }
+        if (data.spectrum) {
+          spectrumChart.data.labels = data.spectrum.labels || [];
+          spectrumChart.data.datasets[0].data = data.spectrum.values || [];
+          spectrumChart.update();
+        }
+        status.textContent = "متصل ومحدّث من Firebase.";
+      } catch {
+        status.textContent = "تعذر قراءة telemetry.";
+      }
+    }
+
+    pollTelemetry();
+    setInterval(pollTelemetry, 1000);
+  </script>
+</body>
+</html>
